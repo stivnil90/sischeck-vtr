@@ -394,7 +394,11 @@ function validateStep1() {
   const km = Number($('vehicleKmInput').value);
   if (vtr) {
     if (!$('vehicleKmInput').value || !Number.isInteger(km)) { bad.push('vehicleKmInput'); msgs.push('KM'); }
-    else if (km < vtr.km_atual) { bad.push('vehicleKmInput'); msgs.push(`KM não pode ser menor que ${fmtKm(vtr.km_atual)}`); }
+    else if (km < vtr.km_atual) {
+      markInvalid(['vehicleKmInput']);
+      toast(`O KM digitado é menor que o último registrado (${fmtKm(vtr.km_atual)}). Se o painel mostra mesmo ${fmtKm(km)}, o KM anterior foi digitado errado: peça ao Chefe de Transporte para corrigir e tente de novo.`, 'err', 12000);
+      return false;
+    }
     else if (vtr.km_atual > 0 && km > vtr.km_atual + 5000) { bad.push('vehicleKmInput'); msgs.push('KM muito acima do último registro: confira o odômetro'); }
   }
   const tel = digits($('dutyPhoneInput').value);
@@ -402,6 +406,12 @@ function validateStep1() {
   if (!document.querySelector('input[name="fuelLevel"]:checked')) { bad.push('fuelGroup'); msgs.push('combustível'); }
   markInvalid(bad);
   if (msgs.length) { toast('Confira: ' + msgs.join(', ') + '.', 'err'); return false; }
+  // Salto grande desde a última vistoria: pede confirmação para evitar dígito a mais
+  if (vtr && vtr.km_atual > 0 && km - vtr.km_atual > 1000 && S.kmConfirmado !== `${vtr.id}:${km}`) {
+    const ok = confirm(`Confira o KM no painel:\n\nVocê digitou ${fmtKm(km)} km.\nÚltimo registro: ${fmtKm(vtr.km_atual)} km.\nDiferença: +${fmtKm(km - vtr.km_atual)} km.\n\nEstá correto?`);
+    if (!ok) { markInvalid(['vehicleKmInput']); $('vehicleKmInput').focus(); return false; }
+    S.kmConfirmado = `${vtr.id}:${km}`;
+  }
   return true;
 }
 
@@ -724,6 +734,7 @@ function renderFleet() {
           ${baixada ? '' : `<span class="text-[10px] px-2 py-0.5 rounded-full border font-bold uppercase ${tone[0]}">${tone[3]}</span>`}
           ${(() => { const n = S.admin.avarias.filter((x) => x.viatura_id === v.id).length; return `<button data-avarias="${v.id}" class="text-[10px] ${n ? 'bg-red-500/20 text-red-200 border border-red-500/40' : 'bg-slate-700 text-white'} font-bold px-2.5 py-1 rounded-lg flex items-center gap-1"><i data-lucide="car-front" class="w-3 h-3"></i>Avarias${n ? ` (${n})` : ''}</button>`; })()}
           <button data-edit="${v.id}" class="text-[10px] bg-slate-700 hover:bg-slate-600 text-white font-bold px-2.5 py-1 rounded-lg flex items-center gap-1"><i data-lucide="pencil" class="w-3 h-3"></i>Editar</button>
+          ${baixada || !(v.km_atual > 0) ? '' : `<button data-kmfixvtr="${v.id}" class="text-[10px] bg-slate-700 hover:bg-slate-600 text-white font-bold px-2.5 py-1 rounded-lg flex items-center gap-1"><i data-lucide="gauge" class="w-3 h-3"></i>Corrigir KM</button>`}
           ${baixada ? '' : `<button data-oil="${v.id}" class="text-[10px] bg-tactical-gold hover:bg-amber-500 text-slate-950 font-black px-2.5 py-1 rounded-lg flex items-center gap-1"><i data-lucide="wrench" class="w-3 h-3"></i>Troca</button>`}
         </div>
       </div>
@@ -855,6 +866,47 @@ async function confirmOil() {
   await loadAdmin();
 }
 
+// ----- Correção de KM -----
+async function openKmFix({ vistoriaId, viaturaId }) {
+  let q = sb.from('vistorias').select('id, protocolo, created_at, viatura_id, condutor_posto, condutor_nome_guerra, condutor_matricula, km_odometro, km_anterior');
+  q = vistoriaId ? q.eq('id', vistoriaId) : q.eq('viatura_id', viaturaId).order('created_at', { ascending: false }).order('protocolo', { ascending: false }).limit(1);
+  const { data, error } = await q;
+  if (error) { toast(friendlyError(error), 'err'); return; }
+  const v = data?.[0];
+  if (!v) { toast('Esta VTR ainda não tem vistoria. Para ajustar o KM, use o botão Editar.', 'err'); return; }
+  S.kmFix = v;
+  $('kmFixInfo').innerHTML = `
+    <div><b class="text-tactical-gold font-mono">${esc(vtrById(v.viatura_id)?.prefixo || '')}</b> • ${esc(v.protocolo)} • ${esc(fmtDT(v.created_at))}</div>
+    <div>Condutor: <b class="text-white">${esc(v.condutor_posto)} ${esc(v.condutor_nome_guerra)}</b> (${esc(v.condutor_matricula)})</div>
+    <div>KM digitado: <b class="text-red-300 font-mono">${fmtKm(v.km_odometro)}</b> • KM da vistoria anterior: <b class="font-mono">${fmtKm(v.km_anterior)}</b></div>`;
+  $('kmFixValor').value = '';
+  $('kmFixValor').min = v.km_anterior;
+  $('kmFixMotivo').value = '';
+  $('modalKmFix').classList.remove('hidden');
+  icons();
+  $('kmFixValor').focus();
+}
+
+async function confirmKmFix() {
+  const v = S.kmFix; if (!v) return;
+  const km = Number($('kmFixValor').value);
+  const motivo = $('kmFixMotivo').value.trim();
+  if ($('kmFixValor').value === '' || !Number.isInteger(km) || km < 0) { toast('Informe o KM correto.', 'err'); return; }
+  if (km < v.km_anterior) { toast(`O KM não pode ser menor que o da vistoria anterior (${fmtKm(v.km_anterior)}).`, 'err'); return; }
+  if (km === v.km_odometro) { toast('O KM informado é igual ao registrado.', 'err'); return; }
+  if (motivo.length < 5) { toast('Informe o motivo da correção.', 'err'); return; }
+  if (!confirm(`Corrigir o KM da vistoria ${v.protocolo} de ${fmtKm(v.km_odometro)} para ${fmtKm(km)} km?`)) return;
+  $('btnConfirmKmFix').disabled = true;
+  const { data, error } = await sb.rpc('corrigir_km_vistoria', { p_vistoria_id: v.id, p_km: km, p_motivo: motivo });
+  $('btnConfirmKmFix').disabled = false;
+  if (error) { toast(friendlyError(error), 'err', 8000); return; }
+  $('modalKmFix').classList.add('hidden');
+  toast(`KM corrigido para ${fmtKm(data.km_corrigido)}. A VTR está com ${fmtKm(data.km_atual_vtr)} km e liberada para o próximo check-list.`, 'ok', 7000);
+  const detailOpen = !$('modalDetail').classList.contains('hidden');
+  await loadAdmin();
+  if (detailOpen) openInspection(v.id);
+}
+
 // ----- Vistorias -----
 async function loadInspections() {
   let q = sb.from('vistorias')
@@ -896,14 +948,18 @@ async function openInspection(id) {
   const urls = await signed([v.foto_frente, v.foto_traseira, v.foto_esquerda, v.foto_direita, v.assinatura_path, ...itens.map((i) => i.foto_path), ...extras.map((a) => a.foto_path)]);
   const img = (p, alt) => urls[p] ? `<a href="${urls[p]}" target="_blank" rel="noopener"><img src="${urls[p]}" alt="${esc(alt)}" class="w-full aspect-video object-cover rounded-lg border border-slate-700"></a>` : '<div class="aspect-video bg-slate-800 rounded-lg"></div>';
   const alts = itens.filter((i) => i.status === 'ALTERACAO');
+  const { data: corr } = await sb.from('km_correcoes').select('*').eq('vistoria_id', v.id).order('created_at');
   $('detailTitle').textContent = `${v.protocolo} • ${vtrById(v.viatura_id)?.prefixo || ''}`;
   $('detailBody').innerHTML = `
     <div class="grid grid-cols-2 gap-1.5 bg-slate-950 p-3 rounded-xl border border-slate-800 text-[11px]">
       <div>Registrada em: <b class="text-white">${esc(fmtDT(v.created_at))}</b></div>
       <div>Condutor: <b class="text-white">${esc(v.condutor_posto)} ${esc(v.condutor_nome_guerra)}</b> (${esc(v.condutor_matricula)})</div>
-      <div>KM: <b class="text-white font-mono">${fmtKm(v.km_odometro)}</b> (anterior ${fmtKm(v.km_anterior)})</div>
+      <div>KM: <b class="text-white font-mono">${fmtKm(v.km_odometro)}</b> (anterior ${fmtKm(v.km_anterior)})
+        <button data-kmfixvist="${v.id}" class="ml-1 text-[10px] text-tactical-gold underline">corrigir</button></div>
       <div>Combustível: <b class="text-white">${esc(v.nivel_combustivel)}</b> • Tel.: <b class="text-white">${esc(v.telefone_escala)}</b></div>
     </div>
+    ${corr?.length ? `<div class="bg-amber-500/10 border border-amber-500/40 rounded-xl p-2.5 text-[11px] space-y-1"><b class="text-amber-300">KM corrigido pelo Chefe</b>
+      ${corr.map((c) => `<div>${esc(fmtDT(c.created_at))}: motorista digitou <b class="font-mono">${fmtKm(c.km_digitado)}</b> → corrigido para <b class="font-mono">${fmtKm(c.km_corrigido)}</b>. Motivo: ${esc(c.motivo)}</div>`).join('')}</div>` : ''}
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${[['Frente', v.foto_frente], ['Traseira', v.foto_traseira], ['Esquerda', v.foto_esquerda], ['Direita', v.foto_direita]].map(([l, p]) => `<div><span class="text-[10px] text-slate-400 font-bold">${l}</span>${img(p, l)}</div>`).join('')}</div>
     <div><span class="font-bold text-white">Alterações (${alts.length})</span>
       ${alts.length ? alts.map((i) => `<div class="mt-2 bg-slate-800/80 border border-red-500/30 rounded-lg p-2 flex gap-2"><div class="flex-1"><b class="text-red-400">${esc(i.item_titulo)}</b>: ${esc(i.observacao)}</div>${i.foto_path ? `<div class="w-24">${img(i.foto_path, i.item_titulo)}</div>` : ''}</div>`).join('') : '<p class="text-emerald-400 mt-1">Nenhuma.</p>'}
@@ -1113,6 +1169,11 @@ function bind() {
   $('btnCancelEdit').addEventListener('click', () => { resetVtrForm(); switchTab('fleet'); });
   $('btnRefreshFleet').addEventListener('click', loadAdmin);
   $('btnConfirmOil').addEventListener('click', confirmOil);
+  $('btnConfirmKmFix').addEventListener('click', confirmKmFix);
+  $('modalDetail').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-kmfixvist]');
+    if (t) openKmFix({ vistoriaId: t.dataset.kmfixvist });
+  });
   $('btnAddItem').addEventListener('click', addItem);
   $('btnSaveNotice').addEventListener('click', saveNotice);
   $('inspFilterVtr').addEventListener('change', loadInspections);
@@ -1128,6 +1189,7 @@ function bind() {
     if (t.dataset.avarias) openAvarias(t.dataset.avarias);
     else if (t.dataset.edit) editVtr(t.dataset.edit);
     else if (t.dataset.oil) openOil(t.dataset.oil);
+    else if (t.dataset.kmfixvtr) openKmFix({ viaturaId: t.dataset.kmfixvtr });
     else if (t.dataset.insp) openInspection(t.dataset.insp);
     else if (t.dataset.sinsave) saveSinistro(t.dataset.sinsave);
     else if (t.dataset.itemtoggle) toggleItem(t.dataset.itemtoggle);
