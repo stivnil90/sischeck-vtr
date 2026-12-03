@@ -409,6 +409,24 @@
     </div>
   </div>
 
+  <!-- ===================== MODAL: CORRIGIR KM ===================== -->
+  <div id="modalKmFix" class="modal hidden z-[70]">
+    <div class="bg-slate-900 border border-slate-700 w-full max-w-sm rounded-2xl p-4 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+        <div class="flex items-center gap-2 text-tactical-gold"><i data-lucide="gauge" class="w-5 h-5"></i><span class="text-xs font-bold uppercase text-white">Corrigir KM da Vistoria</span></div>
+        <button data-close="modalKmFix" class="text-slate-400 hover:text-white p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div id="kmFixInfo" class="text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-2.5 space-y-0.5"></div>
+      <div><label for="kmFixValor" class="lbl">KM correto (do painel)</label><input type="number" inputmode="numeric" id="kmFixValor" class="inp font-mono font-bold"></div>
+      <div><label for="kmFixMotivo" class="lbl">Motivo</label><input type="text" id="kmFixMotivo" maxlength="300" placeholder="Ex: motorista digitou um dígito a mais (conferido no painel)" class="inp"></div>
+      <p class="text-[10px] text-slate-500">O KM digitado pelo motorista fica guardado no histórico da vistoria, junto com o motivo e quem corrigiu.</p>
+      <div class="flex gap-2 pt-2 border-t border-slate-800">
+        <button data-close="modalKmFix" class="flex-1 py-2 bg-slate-800 text-white font-bold text-xs rounded-xl border border-slate-700">Cancelar</button>
+        <button id="btnConfirmKmFix" class="flex-1 py-2 bg-tactical-gold text-slate-950 font-black text-xs rounded-xl">Corrigir KM</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ===================== MODAL: TERMO ===================== -->
   <div id="modalTermoFinalizado" class="modal hidden">
     <div class="print-area bg-slate-900 border border-slate-700 w-full max-w-md rounded-2xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto custom-scrollbar flex flex-col space-y-3.5">
